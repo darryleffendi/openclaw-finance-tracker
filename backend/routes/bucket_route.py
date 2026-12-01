@@ -1,11 +1,10 @@
-from datetime import datetime
-
 from flask import Blueprint, jsonify, request
 
 from backend.auth import login_required
 from backend.repositories import account_bucket_repository as bucket_repo
 from backend.repositories.transaction_repository import aggregate_accounts_by_range
 from backend.services.recurring_service import materialize_if_needed
+from backend.utils.date_utils import current_year_month
 
 bp = Blueprint("buckets", __name__)
 
@@ -22,7 +21,7 @@ def list_buckets():
             "end": end,
             "buckets": aggregate_accounts_by_range(start, end),
         })
-    month = request.args.get("month") or datetime.now().strftime("%Y-%m")
+    month = request.args.get("month") or current_year_month()
     return jsonify({
         "month": month,
         "buckets": bucket_repo.get_all_for_month(month),
