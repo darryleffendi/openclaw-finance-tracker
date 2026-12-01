@@ -49,42 +49,47 @@ def find_settlement_sources(conn, year_month):
 
 # ── Standalone read operations (own their own connection) ──────────────────
 
-def get_transactions_by_period(period: str):
-    queries = {
-        "today": "WHERE date = date('now')",
-        "this-week": "WHERE date >= date('now', 'weekday 0', '-7 days')",
-        "this-month": "WHERE strftime('%Y-%m', date) = strftime('%Y-%m', 'now')",
-        "last-month": "WHERE strftime('%Y-%m', date) = strftime('%Y-%m', date('now', '-1 month'))",
-        "all": "",
-    }
-    where = queries.get(period, "WHERE date = date('now')")
-    with get_connection() as conn:
-        rows = conn.execute(
-            f"SELECT * FROM transactions {where} ORDER BY date DESC, id DESC"
-        ).fetchall()
-        return [dict(row) for row in rows]
-
-
-def _range_clause(start, end):
-    """Build a WHERE clause + named params for an inclusive [start, end] date range.
-    Either bound may be None; both None means no filter (all time)."""
+def _range_condition(start, end):
+    """SQL condition + named params for an inclusive [start, end] date range.
+    Either bound may be None; both None means no condition (all time)."""
     if start and end:
-        return "WHERE date BETWEEN :start AND :end", {"start": start, "end": end}
+        return "date BETWEEN :start AND :end", {"start": start, "end": end}
     if start:
-        return "WHERE date >= :start", {"start": start}
+        return "date >= :start", {"start": start}
     if end:
-        return "WHERE date <= :end", {"end": end}
-    return "", {}
+        return "date <= :end", {"end": end}
+    return None, {}
 
 
-def get_transactions_by_range(start, end):
-    clause, params = _range_clause(start, end)
+def get_transactions(start=None, end=None, *, category=None, type=None, subcategory=None,
+                     search=None, include_internal=True, limit=None):
+    """Transactions matching every filter given (all optional, ANDed together),
+    newest first. `search` is a case-insensitive substring match on the note.
+    include_internal=False drops auto-distribution / transfer rows."""
+    condition, params = _range_condition(start, end)
+    conditions = [condition] if condition else []
+    if category:
+        conditions.append("LOWER(category) = LOWER(:category)")
+        params["category"] = category
+    if type:
+        conditions.append("type = :type")
+        params["type"] = type
+    if subcategory:
+        conditions.append("LOWER(subcategory) = LOWER(:subcategory)")
+        params["subcategory"] = subcategory
+    if search:
+        conditions.append("note LIKE :search")
+        params["search"] = f"%{search}%"
+    if not include_internal:
+        conditions.append("note IS NOT :ad")
+        params["ad"] = AUTO_DIST_NOTE
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    sql = f"SELECT * FROM transactions {where} ORDER BY date DESC, id DESC"
+    if limit:
+        sql += " LIMIT :limit"
+        params["limit"] = limit
     with get_connection() as conn:
-        rows = conn.execute(
-            f"SELECT * FROM transactions {clause} ORDER BY date DESC, id DESC",
-            params,
-        ).fetchall()
-        return [dict(row) for row in rows]
+        return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
 
 def aggregate_accounts_by_range(start, end):
@@ -92,7 +97,8 @@ def aggregate_accounts_by_range(start, end):
     rows. Auto-distribution transactions are split out into auto_dist_in/out so
     the frontend's spentForAccount() logic works unchanged. `IS`/`IS NOT` is used
     (not =/!=) so NULL-note rows compare correctly."""
-    clause, params = _range_clause(start, end)
+    condition, params = _range_condition(start, end)
+    where = f"WHERE {condition}" if condition else ""
     params["ad"] = AUTO_DIST_NOTE
     params["st"] = SETTLEMENT_SUBCATEGORY
     with get_connection() as conn:
@@ -108,22 +114,9 @@ def aggregate_accounts_by_range(start, end):
                 COALESCE(SUM(CASE WHEN type='expense' AND note IS     :ad AND subcategory IS     :st THEN amount ELSE 0 END), 0) AS settle_out,
                 COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0) AS balance
             FROM transactions
-            {clause}
+            {where}
             GROUP BY category
             """,
             params,
         ).fetchall()
         return [dict(row) for row in rows]
-
-
-def get_transactions_by_category(category: str):
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM transactions WHERE LOWER(category) = LOWER(?) ORDER BY date DESC, id DESC",
-            (category,),
-        ).fetchall()
-        return [dict(row) for row in rows]
-
-
-def get_all_transactions():
-    return get_transactions_by_period("all")

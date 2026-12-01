@@ -3,12 +3,7 @@ import argparse
 import json
 import sys
 from backend.repositories.account_repository import get_account, get_accounts, update_account, update_account_budget
-from backend.repositories.transaction_repository import (
-    get_all_transactions,
-    get_transactions_by_category,
-    get_transactions_by_period,
-    get_transactions_by_range,
-)
+from backend.repositories.transaction_repository import get_transactions
 from backend.services.today_service import get_today
 from backend.services.settlement_service import settle, unsettle
 from backend.services.recurring_service import (
@@ -19,8 +14,14 @@ from backend.services.recurring_service import (
     run_now,
     update_rule,
 )
-from backend.services.summary_service import get_summary, get_summary_range
+from backend.services.summary_service import GROUP_KEYS, get_group_totals, get_summary_range
 from backend.services.transaction_service import delete_transaction, insert_transaction, transfer, update_transaction
+from backend.utils.date_utils import PERIODS, period_range
+
+
+def emit(obj):
+    """Compact JSON on stdout — the AI reads this, so skip indentation."""
+    print(json.dumps(obj, ensure_ascii=False))
 
 
 def main():
@@ -37,16 +38,22 @@ def main():
     insert_parser.add_argument("--date", default=None, help="YYYY-MM-DD, defaults to today")
 
     # Query
+    # All filters combine; --start/--end replace --period.
     query_parser = subparsers.add_parser("query", help="Query transactions")
-    query_parser.add_argument(
-        "--period",
-        choices=["today", "this-week", "this-month", "last-month", "all"],
-        default="this-month",
-    )
-    query_parser.add_argument("--category", default=None, help="Filter by category/account slug")
+    query_parser.add_argument("--period", choices=PERIODS, default="this-month")
     query_parser.add_argument("--start", default=None, help="Range start YYYY-MM-DD (overrides --period)")
     query_parser.add_argument("--end", default=None, help="Range end YYYY-MM-DD (overrides --period)")
-    query_parser.add_argument("--summary", action="store_true", help="Return summary only")
+    query_parser.add_argument("--category", default=None, help="Filter by account slug")
+    query_parser.add_argument("--subcategory", default=None)
+    query_parser.add_argument("--type", choices=["income", "expense"], default=None)
+    query_parser.add_argument("--search", default=None, help="Case-insensitive substring match on note")
+    query_parser.add_argument("--limit", type=int, default=None, help="Return at most N rows (newest first)")
+    query_parser.add_argument("--include-internal", action="store_true",
+                              help="Include auto-distribution / transfer rows (hidden by default)")
+    query_mode = query_parser.add_mutually_exclusive_group()
+    query_mode.add_argument("--summary", action="store_true", help="Return income/expense totals only")
+    query_mode.add_argument("--group-by", choices=list(GROUP_KEYS), default=None,
+                            help="Return totals per category, subcategory, day or month")
 
     # Delete
     delete_parser = subparsers.add_parser("delete", help="Delete a transaction by ID")
@@ -137,69 +144,70 @@ def main():
                 date=args.date,
             )
         except ValueError as e:
-            print(json.dumps({"success": False, "error": str(e)}))
+            emit({"success": False, "error": str(e)})
             sys.exit(1)
         result = {"success": True, "id": txn_id}
         if distributed:
             result["distributions"] = distributed
-        print(json.dumps(result))
+        emit(result)
 
     elif args.command == "query":
+        start, end = (args.start, args.end) if (args.start or args.end) else period_range(args.period)
+        filters = {"category": args.category, "subcategory": args.subcategory,
+                   "type": args.type, "search": args.search}
         if args.summary:
-            if args.start or args.end:
-                result = get_summary_range(args.start, args.end)
-            else:
-                result = get_summary(args.period)
-        elif args.category:
-            result = get_transactions_by_category(args.category)
-        elif args.start or args.end:
-            result = get_transactions_by_range(args.start, args.end)
+            result = get_summary_range(start, end, **filters)
+            if not (args.start or args.end):
+                result["period"] = args.period
+        elif args.group_by:
+            result = get_group_totals(start, end, args.group_by, **filters)
         else:
-            result = get_transactions_by_period(args.period)
-        print(json.dumps(result, indent=2))
+            result = get_transactions(start, end, include_internal=args.include_internal,
+                                      limit=args.limit, **filters)
+        emit(result)
 
     elif args.command == "delete":
         success = delete_transaction(args.id)
-        print(json.dumps({"success": success, "id": args.id}))
+        emit({"success": success, "id": args.id})
 
     elif args.command == "edit":
         if args.amount is None and args.note is None:
-            print(json.dumps({"success": False, "error": "Supply --amount and/or --note"}))
+            emit({"success": False, "error": "Supply --amount and/or --note"})
             sys.exit(1)
         try:
             result = update_transaction(args.id, amount=args.amount, note=args.note)
         except ValueError as e:
-            print(json.dumps({"success": False, "error": str(e)}))
+            emit({"success": False, "error": str(e)})
             sys.exit(1)
         if result is None:
-            print(json.dumps({"success": False, "error": "Transaction not found"}))
+            emit({"success": False, "error": "Transaction not found"})
             sys.exit(1)
-        print(json.dumps({"success": True, **result}))
+        emit({"success": True, **result})
 
     elif args.command == "transfer":
         try:
             result = transfer(args.source_account, args.target_account, args.amount, args.date)
         except ValueError as e:
-            print(json.dumps({"success": False, "error": str(e)}))
+            emit({"success": False, "error": str(e)})
             sys.exit(1)
-        print(json.dumps({"success": True, **result}))
+        emit({"success": True, **result})
 
     elif args.command == "settle":
         try:
             result = unsettle(args.month) if args.undo else settle(args.month, force=args.force)
         except ValueError as e:
-            print(json.dumps({"success": False, "error": str(e)}))
+            emit({"success": False, "error": str(e)})
             sys.exit(1)
-        print(json.dumps({"success": True, **result}, indent=2))
+        emit({"success": True, **result})
 
     elif args.command in ("accounts", "categories"):
         if args.command == "categories":
             print("Note: 'categories' is deprecated, use 'accounts' instead", file=sys.stderr)
-        print(json.dumps(get_accounts(), indent=2))
+        emit(get_accounts())
 
     elif args.command == "set-budget":
         success = update_account_budget(args.account, args.amount)
-        print(json.dumps({"success": success, "account": args.account, "monthly_budget": args.amount}))
+        emit({"success": success, "account": args.account, "monthly_budget": args.amount})
 
     elif args.command == "set-account":
         fields = {}
@@ -212,37 +220,41 @@ def main():
         if args.display_name is not None:
             fields["display_name"] = args.display_name
         if not fields:
-            print(json.dumps({"success": False, "error": "Supply at least one of --monthly-budget, --daily-budget-enabled, --subcategories, --display-name"}))
+            emit({"success": False, "error": "Supply at least one of --monthly-budget, --daily-budget-enabled, --subcategories, --display-name"})
             sys.exit(1)
         try:
             ok = update_account(args.slug, **fields)
         except ValueError as e:
-            print(json.dumps({"success": False, "error": str(e)}))
+            emit({"success": False, "error": str(e)})
             sys.exit(1)
         if not ok:
-            print(json.dumps({"success": False, "error": "Account not found"}))
+            emit({"success": False, "error": "Account not found"})
             sys.exit(1)
-        print(json.dumps({"success": True, "account": get_account(args.slug)}, indent=2))
+        emit({"success": True, "account": get_account(args.slug)})
 
     elif args.command == "today":
-        print(json.dumps(get_today(), indent=2))
+        emit(get_today())
 
     elif args.command == "recurring":
         if args.recurring_action == "list":
-            print(json.dumps(list_rules(), indent=2))
+            emit(list_rules())
 
         elif args.recurring_action == "add":
-            rule = create_rule(
-                name=args.name,
-                amount=args.amount,
-                type=args.type,
-                category=args.category,
-                day_of_month=args.day_of_month,
-                subcategory=args.subcategory,
-                note=args.note,
-                enabled=0 if args.disabled else 1,
-            )
-            print(json.dumps(rule, indent=2))
+            try:
+                rule = create_rule(
+                    name=args.name,
+                    amount=args.amount,
+                    type=args.type,
+                    category=args.category,
+                    day_of_month=args.day_of_month,
+                    subcategory=args.subcategory,
+                    note=args.note,
+                    enabled=0 if args.disabled else 1,
+                )
+            except ValueError as e:
+                emit({"success": False, "error": str(e)})
+                sys.exit(1)
+            emit(rule)
 
         elif args.recurring_action == "update":
             fields = {}
@@ -257,24 +269,28 @@ def main():
             if args.note is not None:
                 fields["note"] = args.note
             if not fields:
-                print(json.dumps({"success": False, "error": "No fields to update"}))
+                emit({"success": False, "error": "No fields to update"})
                 sys.exit(1)
-            result = update_rule(args.id, **fields)
+            try:
+                result = update_rule(args.id, **fields)
+            except ValueError as e:
+                emit({"success": False, "error": str(e)})
+                sys.exit(1)
             if result is None:
-                print(json.dumps({"success": False, "error": "Rule not found"}))
+                emit({"success": False, "error": "Rule not found"})
                 sys.exit(1)
-            print(json.dumps(result, indent=2))
+            emit(result)
 
         elif args.recurring_action == "delete":
             if get_rule(args.id) is None:
-                print(json.dumps({"success": False, "error": "Rule not found"}))
+                emit({"success": False, "error": "Rule not found"})
                 sys.exit(1)
             delete_rule(args.id)
-            print(json.dumps({"success": True, "id": args.id}))
+            emit({"success": True, "id": args.id})
 
         elif args.recurring_action == "run":
             results = run_now()
-            print(json.dumps({"materialized": len(results), "transactions": results}, indent=2))
+            emit({"materialized": len(results), "transactions": results})
 
 
 if __name__ == "__main__":

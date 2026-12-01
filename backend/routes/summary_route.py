@@ -15,5 +15,7 @@ def summary():
     end = request.args.get("end")
     if start or end:
         return jsonify(get_summary_range(start, end))
-    period = request.args.get("period", "this-month")
-    return jsonify(get_summary(period))
+    try:
+        return jsonify(get_summary(request.args.get("period", "this-month")))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400

@@ -1,13 +1,10 @@
 from flask import Blueprint, jsonify, request
 
 from backend.auth import login_required
-from backend.repositories.transaction_repository import (
-    get_transactions_by_category,
-    get_transactions_by_period,
-    get_transactions_by_range,
-)
+from backend.repositories.transaction_repository import get_transactions
 from backend.services.recurring_service import materialize_if_needed
 from backend.services.transaction_service import delete_transaction, insert_transaction, update_transaction
+from backend.utils.date_utils import period_range
 
 bp = Blueprint("transactions", __name__, url_prefix="/api/transactions")
 
@@ -16,21 +13,30 @@ bp = Blueprint("transactions", __name__, url_prefix="/api/transactions")
 @login_required
 def list_transactions():
     materialize_if_needed()
-    category = request.args.get("category")
-    if category:
-        return jsonify(get_transactions_by_category(category))
     start = request.args.get("start")
     end = request.args.get("end")
-    if start or end:
-        return jsonify(get_transactions_by_range(start, end))
-    period = request.args.get("period", "this-month")
-    return jsonify(get_transactions_by_period(period))
+    if not (start or end):
+        try:
+            start, end = period_range(request.args.get("period", "this-month"))
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+    return jsonify(get_transactions(
+        start,
+        end,
+        category=request.args.get("category"),
+        type=request.args.get("type"),
+        subcategory=request.args.get("subcategory"),
+        search=request.args.get("search"),
+    ))
 
 
 @bp.post("")
 @login_required
 def create_transaction():
-    data = request.json
+    data = request.get_json(silent=True) or {}
+    missing = {"amount", "type", "category"} - set(data)
+    if missing:
+        return jsonify({"error": f"Missing required fields: {sorted(missing)}"}), 400
     try:
         txn_id, distributed = insert_transaction(
             amount=data["amount"],

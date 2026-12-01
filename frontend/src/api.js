@@ -66,10 +66,11 @@ export function getSummary({ period, start, end } = {}) {
 }
 
 // ── Transactions ───────────────────────────────────────────────────
+// Filters combine: category narrows whichever window ({ start, end } or period) is given.
 export function getTransactions({ period, category, start, end } = {}) {
   const qs = new URLSearchParams()
   if (category) qs.set("category", category)
-  else if (start || end) {
+  if (start || end) {
     if (start) qs.set("start", start)
     if (end) qs.set("end", end)
   } else if (period) qs.set("period", period)
