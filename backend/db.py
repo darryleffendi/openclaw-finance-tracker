@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 from backend.seeds import ACCOUNTS
@@ -7,10 +8,17 @@ from backend.seeds import ACCOUNTS
 DB_PATH = Path(__file__).parent.parent / "finance.db"
 
 
+@contextmanager
 def get_connection():
+    """Commit on success, roll back on error, and always close the connection
+    (sqlite3's own context manager commits/rolls back but never closes)."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _ensure_column(conn, table, column, decl):
