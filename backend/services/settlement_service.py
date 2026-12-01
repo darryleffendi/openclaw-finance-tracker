@@ -5,7 +5,7 @@ from backend.db import get_connection
 from backend.repositories import account_bucket_repository as bucket_repo
 from backend.repositories import account_repository as account_repo
 from backend.repositories import transaction_repository as transaction_repo
-from backend.services.transaction_service import delete_transaction, insert_transfer
+from backend.services.transaction_service import delete_within, insert_transfer
 from backend.utils.date_utils import current_year_month
 
 
@@ -68,6 +68,6 @@ def unsettle(year_month: str) -> dict:
     _validate_month(year_month)
     with get_connection() as conn:
         ids = [r["id"] for r in transaction_repo.find_settlement_sources(conn, year_month)]
-    for txn_id in ids:
-        delete_transaction(txn_id)
+        for txn_id in ids:
+            delete_within(conn, txn_id)
     return {"month": year_month, "removed_transfers": len(ids)}

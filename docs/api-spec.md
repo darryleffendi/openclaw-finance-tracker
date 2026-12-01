@@ -244,9 +244,14 @@ List transactions. Also triggers lazy recurring materialization.
 
 | param | values | default | effect |
 |---|---|---|---|
-| `period` | `today`, `this-week`, `this-month`, `last-month`, `all` | `this-month` | Filter by date range |
-| `start` / `end` | `YYYY-MM-DD` | — | Inclusive custom date range; either bound optional. Overrides `period` (but not `category`) |
-| `category` | account slug | — | Filter by category (overrides `period`/`start`/`end`) |
+| `period` | `today`, `this-week`, `this-month`, `last-month`, `all` | `this-month` | Filter by date range (Asia/Jakarta dates; weeks start Monday). Unknown value → `400` |
+| `start` / `end` | `YYYY-MM-DD` | — | Inclusive custom date range; either bound optional. Overrides `period` |
+| `category` | account slug | — | Filter by account |
+| `subcategory` | string | — | Filter by subcategory |
+| `type` | `income`, `expense` | — | Filter by type |
+| `search` | string | — | Case-insensitive substring match on `note` |
+
+All filters combine (AND); e.g. `?category=food&start=2026-10-01&end=2026-10-31` is October's food transactions.
 
 **Response** `200` — array of transaction objects, ordered by date DESC, id DESC:
 ```json
@@ -380,9 +385,9 @@ Aggregate income/expense totals for a period. Also triggers lazy recurring mater
 | `period` | `today`, `this-week`, `this-month`, `last-month`, `all` | `this-month` |
 | `start` / `end` | `YYYY-MM-DD` | — |
 
-`this-month` and `last-month` are served from the buckets table (fast). Other periods aggregate from the transactions table.
+All periods aggregate from the transactions table; the response includes the resolved `start`/`end`.
 
-Pass `start` and/or `end` (inclusive, either bound optional) for an arbitrary date range instead of a `period`; the range is aggregated from the transactions table and the response reports `"period": "custom"` plus the `start`/`end` used.
+Pass `start` and/or `end` (inclusive, either bound optional) for an arbitrary date range instead of a `period`; the response then reports `"period": "custom"`.
 
 Auto-distribution rows are **excluded** from totals — `income` and `expense` reflect real external money flow only.
 
@@ -390,11 +395,12 @@ Auto-distribution rows are **excluded** from totals — `income` and `expense` r
 ```json
 {
   "period": "this-month",
+  "start": "2026-05-01",
+  "end": "2026-05-31",
   "income": 12222000.0,
   "expense": 5884100.0,
   "balance": 6337900.0,
-  "transaction_count": 47,
-  "accounts": [ ... ]
+  "transaction_count": 47
 }
 ```
 

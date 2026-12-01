@@ -51,7 +51,10 @@ def update(rule_id):
     fields = {k: v for k, v in data.items() if k in ALLOWED_UPDATE_FIELDS}
     if not fields:
         return jsonify({"error": f"No editable fields. Allowed: {sorted(ALLOWED_UPDATE_FIELDS)}"}), 400
-    result = update_rule(rule_id, **fields)
+    try:
+        result = update_rule(rule_id, **fields)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     if result is None:
         return jsonify({"error": "Rule not found"}), 404
     return jsonify(result)

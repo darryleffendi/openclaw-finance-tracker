@@ -1,9 +1,7 @@
-from datetime import date
-
 from backend.db import get_connection
 from backend.repositories import account_bucket_repository as bucket_repo
 from backend.repositories.account_repository import get_accounts
-from backend.utils.date_utils import days_remaining_in_month
+from backend.utils.date_utils import days_remaining_in_month, today_iso
 
 
 def get_today():
@@ -22,9 +20,9 @@ def get_today():
     in the red — i.e. the month's funding for these categories is already
     exhausted or overrun.
     """
-    today_iso = date.today().strftime("%Y-%m-%d")
-    year_month = today_iso[:7]
-    days_remaining = days_remaining_in_month(today_iso)
+    today = today_iso()
+    year_month = today[:7]
+    days_remaining = days_remaining_in_month(today)
 
     daily_accounts = [a for a in get_accounts() if a.get("daily_budget_enabled")]
 
@@ -48,7 +46,7 @@ def get_today():
             total += daily
 
     return {
-        "date": today_iso,
+        "date": today,
         "days_remaining": days_remaining,
         "total_allowance": total,
         "over_budget": total < 0,

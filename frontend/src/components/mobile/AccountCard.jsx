@@ -1,5 +1,6 @@
-import { TOKENS, statusFor } from "../../lib/tokens"
+import { TOKENS } from "../../lib/tokens"
 import { formatIDR } from "../../lib/format"
+import { accountStatus } from "../../lib/accountStatus"
 import { Icon } from "../../lib/icons"
 import Card from "../ui/Card"
 import AccountTile from "../ui/AccountTile"
@@ -24,41 +25,18 @@ export default function AccountCard({
   settleIn = 0,
   settleOut = 0,
 }) {
-  // budgetProp is the period-prorated budget; null = no budget framing (all time).
-  const noBudget = budgetProp === null
-  const budget = budgetProp === undefined ? account.monthly_budget || 0 : budgetProp || 0
-  const isIncome = account.type === "income"
-  const isSavings = account.type === "savings"
-  const remaining = budget - spent
-  // Savings flip the framing: reaching the target is good, falling short is bad.
-  const over = !isSavings && remaining < 0
-  const savingsColor = spent >= budget ? TOKENS.green : TOKENS.red
-  const color = isSavings ? savingsColor : statusFor(remaining, Math.max(1, budget))
-
-  let bigNumber, bigColor, bigLabel
-  if (isIncome) {
-    bigNumber = formatIDR(spent)
-    bigColor = TOKENS.income
-    bigLabel = "received"
-  } else if (noBudget) {
-    bigNumber = formatIDR(spent)
-    bigColor = isSavings ? "var(--accent)" : TOKENS.fg
-    bigLabel = isSavings ? "saved" : "spent"
-  } else if (isSavings) {
-    bigNumber = `${formatIDR(spent)} saved`
-    bigColor = savingsColor
-    bigLabel = spent > budget
-      ? `+${formatIDR(spent - budget)} above ${formatIDR(budget)} target`
-      : `of ${formatIDR(budget)} target`
-  } else if (over) {
-    bigNumber = `Over by ${formatIDR(Math.abs(remaining))}`
-    bigColor = TOKENS.red
-    bigLabel = `Spent ${formatIDR(spent)} of ${formatIDR(budget)}`
-  } else {
-    bigNumber = `${formatIDR(remaining)} left`
-    bigColor = TOKENS.fg
-    bigLabel = `Spent ${formatIDR(spent)} of ${formatIDR(budget)}`
-  }
+  const {
+    budget,
+    noBudget,
+    isIncome,
+    isSavings,
+    over,
+    color,
+    savingsColor,
+    bigNumber,
+    bigColor,
+    bigLabel,
+  } = accountStatus(account, spent, budgetProp)
 
   const showSpark =
     !isIncome && !isSavings && sparkValues && sparkValues.length > 1

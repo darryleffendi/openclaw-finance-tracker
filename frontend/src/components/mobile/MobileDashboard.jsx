@@ -2,18 +2,19 @@ import { useState, useMemo } from "react"
 import { Icon } from "../../lib/icons"
 import { formatIDRShort } from "../../lib/format"
 import {
+  accountFrame,
   bucketsBySlug,
   buildSparkline,
-  fundedForAccount,
   spentForAccount,
   sumSpentToday,
 } from "../../lib/dashboardData"
-import { proratedBudget, rangePace } from "../../lib/period"
+import { rangePace } from "../../lib/period"
 import { ymdToday } from "../../lib/format"
 
 import Card from "../ui/Card"
 import Chip from "../ui/Chip"
 import Donut from "../ui/Donut"
+import { AccountCardSkeleton, StatSkeleton, TxListSkeleton } from "../ui/Skeleton"
 
 import MobileHeader from "./MobileHeader"
 import HeroRing from "./HeroRing"
@@ -48,19 +49,14 @@ export default function MobileDashboard({
   onAccountTap,
   onTxTap,
 }) {
-  const { accounts, buckets, today, summary, transactions } = data
+  const { buckets, today, summary, transactions } = data
+  const accounts = data.accounts || []
+  // First load or period switch: show skeletons instead of the old period's numbers.
+  const skeleton = !data.accounts || data.stale
   const [chartsOpen, setChartsOpen] = useState(false)
   const [filter, setFilter] = useState("all")
 
   const bucketMap = useMemo(() => bucketsBySlug(buckets), [buckets])
-
-  if (!accounts) {
-    return (
-      <div className="bg-bg text-fg-muted min-h-full p-8 text-center text-[13px]">
-        Loading…
-      </div>
-    )
-  }
 
   const expenseAccounts = accounts.filter((a) => a.type === "expense")
   const otherAccounts = accounts.filter(
@@ -98,23 +94,30 @@ export default function MobileDashboard({
       />
       <div className="px-4 pt-4 pb-[90px] flex flex-col gap-4">
         <HeroRing today={today} spentToday={spentToday} />
-        <SummaryStrip summary={summary} />
+        {skeleton ? (
+          <div className="grid grid-cols-3 px-1">
+            <StatSkeleton />
+            <StatSkeleton />
+            <StatSkeleton />
+          </div>
+        ) : (
+          <SummaryStrip summary={summary} />
+        )}
 
         <SectionLabel>Accounts</SectionLabel>
         <div className="flex flex-col gap-2.5">
-          {expenseAccounts.map((a) => {
-            const spent = spentForAccount(a, bucketMap[a.slug])
+          {skeleton && Array.from({ length: expenseAccounts.length + otherAccounts.length || 6 }, (_, i) => (
+            <AccountCardSkeleton key={i} />
+          ))}
+          {!skeleton && expenseAccounts.map((a) => {
+            const { spent, budget } = accountFrame(a, bucketMap[a.slug], period)
             const sparkValues = buildSparkline(transactions, a.slug)
             return (
               <AccountCard
                 key={a.slug}
                 account={a}
                 spent={spent}
-                budget={
-                  period.mode === "month"
-                    ? fundedForAccount(bucketMap[a.slug])
-                    : proratedBudget(a.monthly_budget || 0, period)
-                }
+                budget={budget}
                 sparkValues={sparkValues}
                 settleIn={bucketMap[a.slug]?.settle_in}
                 settleOut={bucketMap[a.slug]?.settle_out}
@@ -124,14 +127,14 @@ export default function MobileDashboard({
               />
             )
           })}
-          {otherAccounts.map((a) => {
-            const spent = spentForAccount(a, bucketMap[a.slug])
+          {!skeleton && otherAccounts.map((a) => {
+            const { spent, budget } = accountFrame(a, bucketMap[a.slug], period)
             return (
               <AccountCard
                 key={a.slug}
                 account={a}
                 spent={spent}
-                budget={proratedBudget(a.monthly_budget || 0, period)}
+                budget={budget}
                 dayOfMonth={pace.elapsed}
                 daysInMonth={pace.total}
               />
@@ -146,7 +149,7 @@ export default function MobileDashboard({
           <span>{chartsOpen ? "Hide" : "Show"} charts</span>
           {chartsOpen ? <Icon.ChevU size={16} /> : <Icon.ChevD size={16} />}
         </button>
-        {chartsOpen && donut.length > 0 && (
+        {chartsOpen && !skeleton && donut.length > 0 && (
           <Card padding={16}>
             <div className="text-[11.5px] text-fg-dim uppercase tracking-[0.06em] font-semibold mb-3">
               Spending by category
@@ -180,7 +183,9 @@ export default function MobileDashboard({
           ))}
         </div>
         <div>
-          {filteredTxs.length === 0 ? (
+          {skeleton ? (
+            <TxListSkeleton />
+          ) : filteredTxs.length === 0 ? (
             <div className="text-[12px] text-fg-dim p-6 text-center">
               No transactions in this period.
             </div>

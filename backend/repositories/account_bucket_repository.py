@@ -70,23 +70,6 @@ def get_all_for_month(year_month):
         return get_all_for_month_with_conn(conn, year_month)
 
 
-def get_summary_for_month(year_month):
-    """Aggregate totals across all accounts for a single month."""
-    with get_connection() as conn:
-        row = conn.execute(
-            """
-            SELECT
-                COALESCE(SUM(income), 0)        AS income,
-                COALESCE(SUM(expense), 0)       AS expense,
-                COALESCE(SUM(auto_dist_in), 0)  AS auto_dist_in,
-                COALESCE(SUM(auto_dist_out), 0) AS auto_dist_out
-            FROM account_buckets WHERE year_month = ?
-            """,
-            (year_month,),
-        ).fetchone()
-        return dict(row) if row else {"income": 0, "expense": 0, "auto_dist_in": 0, "auto_dist_out": 0}
-
-
 def sum_all_time(slug):
     with get_connection() as conn:
         return sum_all_time_with_conn(conn, slug)

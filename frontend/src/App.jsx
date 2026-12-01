@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { useDashboardData, bucketsBySlug, spentForAccount } from "./lib/dashboardData"
+import { useDashboardData, bucketsBySlug } from "./lib/dashboardData"
 import { useIsDesktop } from "./lib/useViewport"
 import MobileDashboard from "./components/mobile/MobileDashboard"
 import DesktopDashboard from "./components/desktop/DesktopDashboard"
@@ -24,10 +24,6 @@ export default function App() {
     return <Login />
   }
 
-  const ymd = data.today?.date || ""
-  const day = Number(ymd.split("-")[2]) || 1
-  const totalDays = day + (data.today?.days_remaining ?? 1) - 1
-
   const onTxTap = (tx) => setSheet({ kind: "edit", tx })
 
   let content
@@ -45,9 +41,11 @@ export default function App() {
       content = (
         <CategoryDetail
           account={account}
-          spent={spentForAccount(account, bucketMap[account.slug])}
-          dayOfMonth={day}
-          daysInMonth={totalDays}
+          bucket={bucketMap[account.slug]}
+          period={period}
+          transactions={data.transactions}
+          loading={data.stale}
+          todayYmd={data.today?.date}
           onBack={() => setScreen({ name: "home" })}
           onTxTap={onTxTap}
         />

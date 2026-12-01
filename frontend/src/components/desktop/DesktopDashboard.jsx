@@ -3,18 +3,19 @@ import { TOKENS } from "../../lib/tokens"
 import { Icon } from "../../lib/icons"
 import { formatIDR, formatIDRShort } from "../../lib/format"
 import {
+  accountFrame,
   bucketsBySlug,
   buildSparkline,
-  fundedForAccount,
   spentForAccount,
   sumSpentToday,
 } from "../../lib/dashboardData"
-import { proratedBudget, rangePace } from "../../lib/period"
+import { rangePace } from "../../lib/period"
 import { ymdToday } from "../../lib/format"
 
 import Card from "../ui/Card"
 import Chip from "../ui/Chip"
 import Donut from "../ui/Donut"
+import { AccountCardSkeleton, StatSkeleton, TxListSkeleton } from "../ui/Skeleton"
 import HeroRing from "../mobile/HeroRing"
 import AccountCard from "../mobile/AccountCard"
 import TxRow from "../mobile/TxRow"
@@ -68,18 +69,13 @@ export default function DesktopDashboard({
   onAccountTap,
   onTxTap,
 }) {
-  const { accounts, buckets, today, summary, transactions } = data
+  const { buckets, today, summary, transactions } = data
+  const accounts = data.accounts || []
+  // First load or period switch: show skeletons instead of the old period's numbers.
+  const skeleton = !data.accounts || data.stale
   const [filter, setFilter] = useState("all")
 
   const bucketMap = useMemo(() => bucketsBySlug(buckets), [buckets])
-
-  if (!accounts) {
-    return (
-      <div className="bg-bg text-fg-muted min-h-screen p-16 text-center text-[13px]">
-        Loading…
-      </div>
-    )
-  }
 
   const expenseAccounts = accounts.filter((a) => a.type === "expense")
   const otherAccounts = accounts.filter(
@@ -153,16 +149,30 @@ export default function DesktopDashboard({
         <div className="px-8 pt-6 pb-[60px] flex flex-col gap-6 border-r border-border">
           <HeroRing today={today} spentToday={spentToday} />
 
-          <div className="grid grid-cols-3 bg-bg-soft border border-border rounded-xl overflow-hidden">
-            <DesktopStat label="Income" value={formatIDR(income)} color={TOKENS.income} />
-            <DesktopStat label="Expense" value={formatIDR(totalExpense)} divider />
-            <DesktopStat
-              label="Net"
-              value={formatIDR(net)}
-              color={net >= 0 ? TOKENS.income : TOKENS.red}
-              divider
-            />
-          </div>
+          {skeleton ? (
+            <div className="grid grid-cols-3 bg-bg-soft border border-border rounded-xl overflow-hidden">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="py-[18px] px-[22px]"
+                  style={i ? { borderLeft: `1px solid ${TOKENS.border}` } : undefined}
+                >
+                  <StatSkeleton valueClassName="h-6 w-32" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 bg-bg-soft border border-border rounded-xl overflow-hidden">
+              <DesktopStat label="Income" value={formatIDR(income)} color={TOKENS.income} />
+              <DesktopStat label="Expense" value={formatIDR(totalExpense)} divider />
+              <DesktopStat
+                label="Net"
+                value={formatIDR(net)}
+                color={net >= 0 ? TOKENS.income : TOKENS.red}
+                divider
+              />
+            </div>
+          )}
 
           <div>
             <SectionLabel
@@ -173,19 +183,18 @@ export default function DesktopDashboard({
               Accounts
             </SectionLabel>
             <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(260px,1fr))" }}>
-              {expenseAccounts.map((a) => {
-                const spent = spentForAccount(a, bucketMap[a.slug])
+              {skeleton && Array.from({ length: expenseAccounts.length + otherAccounts.length || 6 }, (_, i) => (
+                <AccountCardSkeleton key={i} />
+              ))}
+              {!skeleton && expenseAccounts.map((a) => {
+                const { spent, budget } = accountFrame(a, bucketMap[a.slug], period)
                 const sparkValues = buildSparkline(transactions, a.slug)
                 return (
                   <AccountCard
                     key={a.slug}
                     account={a}
                     spent={spent}
-                    budget={
-                      period.mode === "month"
-                        ? fundedForAccount(bucketMap[a.slug])
-                        : proratedBudget(a.monthly_budget || 0, period)
-                    }
+                    budget={budget}
                     sparkValues={sparkValues}
                     settleIn={bucketMap[a.slug]?.settle_in}
                     settleOut={bucketMap[a.slug]?.settle_out}
@@ -195,14 +204,14 @@ export default function DesktopDashboard({
                   />
                 )
               })}
-              {otherAccounts.map((a) => {
-                const spent = spentForAccount(a, bucketMap[a.slug])
+              {!skeleton && otherAccounts.map((a) => {
+                const { spent, budget } = accountFrame(a, bucketMap[a.slug], period)
                 return (
                   <AccountCard
                     key={a.slug}
                     account={a}
                     spent={spent}
-                    budget={proratedBudget(a.monthly_budget || 0, period)}
+                    budget={budget}
                     dayOfMonth={pace.elapsed}
                     daysInMonth={pace.total}
                   />
@@ -211,7 +220,7 @@ export default function DesktopDashboard({
             </div>
           </div>
 
-          {donut.length > 0 && (
+          {!skeleton && donut.length > 0 && (
             <div>
               <SectionLabel>Spending breakdown</SectionLabel>
               <Card padding={20}>
@@ -256,7 +265,9 @@ export default function DesktopDashboard({
             </div>
           </div>
           <div className="flex-1 overflow-y-auto px-6 pb-6">
-            {filteredTxs.length === 0 ? (
+            {skeleton ? (
+              <TxListSkeleton rows={10} />
+            ) : filteredTxs.length === 0 ? (
               <div className="text-[12px] text-fg-dim p-6 text-center">
                 No transactions in this period.
               </div>
