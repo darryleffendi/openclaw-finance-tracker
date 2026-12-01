@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react"
+import { useEffect, useRef, useState, useCallback } from "react"
 import {
   getAccounts,
   getBuckets,
@@ -7,6 +7,7 @@ import {
   getTransactions,
 } from "../api"
 import { ymdToday } from "./format"
+import { proratedBudget } from "./period"
 
 // All time has no bounds; use wide sentinels so the range-aware endpoints
 // aggregate every transaction (buckets/summary/transactions share one path).
@@ -15,6 +16,9 @@ const ALL_END = "9999-12-31"
 
 // Aggregate everything the mobile dashboard needs in a single hook.
 // Triggers a refresh when the period range changes or refresh() is called.
+// `stale` is true while the shown data belongs to a different range than the
+// selected one (first load, or switching period) — render skeletons then. A
+// plain refresh() of the same range keeps the current data on screen.
 export function useDashboardData(period) {
   const [accounts, setAccounts] = useState(null)
   const [buckets, setBuckets] = useState(null)
@@ -23,11 +27,15 @@ export function useDashboardData(period) {
   const [transactions, setTransactions] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadedKey, setLoadedKey] = useState(null)
+  const latestRequest = useRef(0)
 
   const start = period.start || ALL_START
   const end = period.end || ALL_END
+  const key = `${start}|${end}`
 
   const refresh = useCallback(() => {
+    const request = ++latestRequest.current
     setLoading(true)
     setError(null)
     Promise.all([
@@ -38,14 +46,18 @@ export function useDashboardData(period) {
       getTransactions({ start, end }),
     ])
       .then(([a, b, t, s, tx]) => {
+        // Drop responses for a period the user has already switched away from.
+        if (request !== latestRequest.current) return
         setAccounts(a)
         setBuckets(b)
         setToday(t)
         setSummary(s)
         setTransactions(tx)
+        setLoadedKey(`${start}|${end}`)
         setLoading(false)
       })
       .catch((e) => {
+        if (request !== latestRequest.current) return
         setError(e)
         setLoading(false)
       })
@@ -61,6 +73,8 @@ export function useDashboardData(period) {
     transactions,
     error,
     loading,
+    // An error ends the wait: keep the last data rather than skeletons forever.
+    stale: loadedKey !== key && !error,
     refresh,
   }
 }
@@ -114,6 +128,19 @@ export function spentForAccount(account, bucket) {
 export function fundedForAccount(bucket) {
   if (!bucket) return 0
   return (bucket.income || 0) + (bucket.auto_dist_in || 0)
+}
+
+// Spent + budget for an account in the selected period — the one framing used
+// by both the dashboard cards and the account detail screen.
+// - expense account, month view: budget = what was actually funded that month
+//   (salary auto-distribution + income), so remaining = the month's balance
+// - otherwise: monthly_budget prorated to the range (null = all time, no budget)
+export function accountFrame(account, bucket, period) {
+  const budget =
+    account.type === "expense" && period.mode === "month"
+      ? fundedForAccount(bucket)
+      : proratedBudget(account.monthly_budget || 0, period)
+  return { spent: spentForAccount(account, bucket), budget }
 }
 
 // Cumulative daily expense for the last `days` days, for sparklines.

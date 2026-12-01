@@ -2,6 +2,7 @@ import { TOKENS } from "../../lib/tokens"
 import { formatIDR, formatLongDate, ymdToday } from "../../lib/format"
 import Card from "../ui/Card"
 import AllowanceRing from "../ui/AllowanceRing"
+import { HeroSkeleton } from "../ui/Skeleton"
 
 function Stat({ label, value, color }) {
   return (
@@ -20,7 +21,7 @@ function Stat({ label, value, color }) {
 }
 
 export default function HeroRing({ today, spentToday }) {
-  if (!today) return <Card style={{ height: 172 }} />
+  if (!today) return <HeroSkeleton />
 
   const allowance = today.total_allowance
   const over = today.over_budget || spentToday > allowance

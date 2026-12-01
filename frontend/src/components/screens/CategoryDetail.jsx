@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from "react"
-import { TOKENS, statusFor } from "../../lib/tokens"
-import { formatIDR } from "../../lib/format"
+import { useMemo } from "react"
+import { formatIDR, ymdToday } from "../../lib/format"
 import { Icon } from "../../lib/icons"
-import { getTransactions } from "../../api"
+import { accountFrame } from "../../lib/dashboardData"
+import { accountStatus } from "../../lib/accountStatus"
+import { rangePace } from "../../lib/period"
 
 import Card from "../ui/Card"
 import AccountTile from "../ui/AccountTile"
 import ProgressBar from "../ui/ProgressBar"
 import TxRow from "../mobile/TxRow"
+import { Skeleton, TxListSkeleton } from "../ui/Skeleton"
 import { ICON_BTN_BASE } from "../mobile/MobileHeader"
 
 function SectionLabel({ children }) {
@@ -18,37 +20,25 @@ function SectionLabel({ children }) {
   )
 }
 
+// Account drill-down for the dashboard's selected period. Reads the same
+// period-scoped transactions and bucket as the dashboard, so the list, the
+// totals and the card the user tapped always agree (and refresh together).
 export default function CategoryDetail({
   account,
-  spent,
-  dayOfMonth,
-  daysInMonth,
+  bucket,
+  period,
+  transactions,
+  loading,
+  todayYmd,
   onBack,
   onTxTap,
 }) {
-  const [txs, setTxs] = useState(null)
-  const [error, setError] = useState(null)
-
-  useEffect(() => {
-    let cancel = false
-    getTransactions({ category: account.slug })
-      .then((rows) => {
-        if (!cancel) setTxs(rows)
-      })
-      .catch((e) => {
-        if (!cancel) setError(e)
-      })
-    return () => {
-      cancel = true
-    }
-  }, [account.slug])
-
   const visibleTxs = useMemo(
     () =>
-      (txs || []).filter(
-        (t) => t.note !== "auto-distribution"
+      (transactions || []).filter(
+        (t) => t.category === account.slug && t.note !== "auto-distribution"
       ),
-    [txs]
+    [transactions, account.slug]
   )
 
   const breakdown = useMemo(() => {
@@ -63,10 +53,12 @@ export default function CategoryDetail({
       .sort((a, b) => b.amount - a.amount)
   }, [visibleTxs])
 
-  const budget = account.monthly_budget || 0
-  const remaining = budget - spent
-  const over = remaining < 0
-  const color = statusFor(remaining, Math.max(1, budget))
+  const { spent, budget: periodBudget } = accountFrame(account, bucket, period)
+  const { budget, noBudget, isIncome, isSavings, color, savingsColor, bigNumber, bigColor, bigLabel } =
+    accountStatus(account, spent, periodBudget)
+  const pace = rangePace(period, todayYmd || ymdToday())
+  const settleIn = bucket?.settle_in || 0
+  const settleOut = bucket?.settle_out || 0
   const maxBreakdown = Math.max(1, ...breakdown.map((b) => b.amount))
 
   return (
@@ -75,39 +67,68 @@ export default function CategoryDetail({
         <button onClick={onBack} className={`${ICON_BTN_BASE} bg-transparent`}>
           <Icon.ChevL size={20} color="#e7eaf0" />
         </button>
-        <div className="text-[14px] font-medium">{account.display_name}</div>
+        <div className="text-center">
+          <div className="text-[14px] font-medium">{account.display_name}</div>
+          <div className="text-[11px] text-fg-dim">{period.label}</div>
+        </div>
         <div className="w-8" />
       </div>
 
       <div className="px-4 pt-5 pb-[90px] flex flex-col gap-5">
-        <Card padding={20}>
-          <div className="flex items-center gap-3 mb-4">
-            <AccountTile id={account.slug} size={44} />
-            <div>
-              <div className="text-[11px] text-fg-dim tracking-[0.06em] uppercase">
-                {over ? "Over budget" : "Remaining"}
-              </div>
-              <div
-                className="text-[26px] font-medium tracking-[-0.02em] tabular-nums mt-0.5"
-                style={{ color: over ? TOKENS.red : TOKENS.fg }}
-              >
-                {formatIDR(Math.abs(remaining))}
+        {loading ? (
+          <Card padding={20}>
+            <div className="flex items-center gap-3 mb-4">
+              <Skeleton className="w-11 h-11 rounded-xl" />
+              <div>
+                <Skeleton className="h-6 w-44" />
+                <Skeleton className="h-3 w-36 mt-2" />
               </div>
             </div>
-          </div>
-          <div className="text-[12px] text-fg-muted mb-2">
-            Spent {formatIDR(spent)} of {formatIDR(budget)}
-          </div>
-          <ProgressBar
-            spent={spent}
-            budget={budget}
-            height={8}
-            dayOfMonth={dayOfMonth}
-            daysInMonth={daysInMonth}
-          />
-        </Card>
+            <Skeleton className="h-2 w-full rounded-full" />
+          </Card>
+        ) : (
+          <Card padding={20}>
+            <div className="flex items-center gap-3 mb-4">
+              <AccountTile id={account.slug} size={44} />
+              <div>
+                <div
+                  className="text-[26px] font-medium tracking-[-0.02em] tabular-nums"
+                  style={{ color: bigColor }}
+                >
+                  {bigNumber}
+                </div>
+                <div className="text-[12px] text-fg-muted mt-0.5">{bigLabel}</div>
+              </div>
+            </div>
+            {(settleIn > 0 || settleOut > 0) && (
+              <div className="text-[11px] text-fg-dim mb-2">
+                {settleIn > 0
+                  ? `Covered at month-end · ${formatIDR(settleIn)}`
+                  : `Moved to savings · ${formatIDR(settleOut)}`}
+              </div>
+            )}
+            {!isIncome && !noBudget && (
+              isSavings ? (
+                <ProgressBar
+                  spent={Math.max(0, Math.min(spent, budget))}
+                  budget={budget}
+                  height={8}
+                  color={savingsColor}
+                />
+              ) : (
+                <ProgressBar
+                  spent={spent}
+                  budget={budget}
+                  height={8}
+                  dayOfMonth={pace.elapsed}
+                  daysInMonth={pace.total}
+                />
+              )
+            )}
+          </Card>
+        )}
 
-        {breakdown.length > 0 && (
+        {!loading && breakdown.length > 0 && (
           <div>
             <SectionLabel>Subcategories</SectionLabel>
             <div className="flex flex-col gap-2.5 mt-3">
@@ -137,15 +158,10 @@ export default function CategoryDetail({
         <div>
           <SectionLabel>Transactions</SectionLabel>
           <div className="mt-2">
-            {error && (
-              <div className="text-[12px] text-red p-3">
-                Failed to load transactions.
-              </div>
-            )}
-            {txs == null && !error ? (
-              <div className="text-[12px] text-fg-dim p-4 text-center">Loading…</div>
+            {loading || transactions == null ? (
+              <TxListSkeleton />
             ) : visibleTxs.length === 0 ? (
-              <div className="text-[12px] text-fg-dim p-4 text-center">No transactions yet</div>
+              <div className="text-[12px] text-fg-dim p-4 text-center">No transactions in this period</div>
             ) : (
               visibleTxs.map((t) => (
                 <TxRow
